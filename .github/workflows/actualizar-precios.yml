@@ -1,0 +1,100 @@
+# Actualiza solo los precios de Disco, Devoto, Géant y Tienda Inglesa dos veces por semana.
+# (Ta-Ta y El Dorado ya se actualizan cada noche con funciones de Supabase.)
+#
+# Cada súper corre en su propia máquina de GitHub: abre un navegador, recorre la página del súper,
+# arma el SQL y lo carga directo en Supabase. Al final une los productos repetidos.
+# Para correrlo a mano: pestaña Actions > "Actualizar precios" > Run workflow.
+
+name: Actualizar precios
+
+on:
+  schedule:
+    - cron: '17 7 * * 1,4' # lunes y jueves 04:17 de Uruguay (07:17 UTC)
+  workflow_dispatch:
+    inputs:
+      supers:
+        description: 'Súper a actualizar (separados por coma)'
+        default: 'disco,devoto,geant,tiendainglesa'
+
+# Si una corrida todavía no terminó, la siguiente espera
+concurrency: actualizar-precios
+
+jobs:
+  scrapear:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false # si falla un súper, los demás siguen
+      matrix:
+        store: [disco, devoto, geant, tiendainglesa]
+    steps:
+      - name: ¿Hay que actualizar este súper?
+        id: elegido
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || echo ",${{ inputs.supers }}," | grep -q ",${{ matrix.store }},"; then
+            echo "si=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.elegido.outputs.si
+
+      - uses: actions/setup-node@v4
+        if: steps.elegido.outputs.si
+        with:
+          node-version: 20
+
+      # Los códigos de barras ya encontrados se guardan entre corridas, así no se vuelven a buscar
+      - uses: actions/cache@v4
+        if: steps.elegido.outputs.si
+        with:
+          path: |
+            scrapers/shared/grupo-disco-eans.json
+            scrapers/tiendainglesa/output/ti-eans.json
+          key: eans-${{ matrix.store }}-${{ github.run_id }}
+          restore-keys: eans-${{ matrix.store }}-
+
+      - name: Instalar el navegador
+        if: steps.elegido.outputs.si
+        working-directory: scrapers/${{ matrix.store }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Scrapear ${{ matrix.store }}
+        if: steps.elegido.outputs.si
+        working-directory: scrapers/${{ matrix.store }}
+        run: |
+          node scrape.js
+          node build-sql.js
+          node build-listings-sql.js
+
+      - name: Cargar en Supabase
+        if: steps.elegido.outputs.si
+        working-directory: scrapers
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npm ci
+          node cargar-sql.js ${{ matrix.store }}
+
+  unificar:
+    needs: scrapear
+    if: always() # aunque haya fallado algún súper, se unen los que sí cargaron
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Unir productos repetidos
+        working-directory: scrapers
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # La clave pública (anon) de la app: es la misma que va dentro de la app, no es secreta
+          EXPO_PUBLIC_SUPABASE_URL: https://sgtgavsbepezrklbbgrd.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNndGdhdnNiZXBlenJrbGJiZ3JkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMyMDkyOTcsImV4cCI6MjA5ODc4NTI5N30.JTL7Dm66MIMljBbfj0BeGipIafmP_IaD06QhPm5gmN4
+        run: |
+          npm ci
+          node unificar-productos.js
+          node cargar-sql.js --archivo sql-cargar/unificar-productos.sql

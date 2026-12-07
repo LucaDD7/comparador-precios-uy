@@ -1,0 +1,8 @@
+{
+  "name": "comparador-precios-scrapers",
+  "private": true,
+  "description": "Scrapers del comparador de precios del Uruguay",
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
