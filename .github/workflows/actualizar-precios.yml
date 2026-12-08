@@ -63,10 +63,8 @@ jobs:
       - name: Scrapear ${{ matrix.store }}
         if: steps.elegido.outputs.si
         working-directory: scrapers/${{ matrix.store }}
-        run: |
-          node scrape.js
-          node build-sql.js
-          node build-listings-sql.js
+        # (el SQL ya no hace falta: cargar-supabase.js lee directo el JSON que deja el scraper)
+        run: node scrape.js
 
       - name: Cargar en Supabase
         if: steps.elegido.outputs.si
