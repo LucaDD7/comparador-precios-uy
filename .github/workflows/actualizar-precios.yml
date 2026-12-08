@@ -1,4 +1,6 @@
-# Actualiza solo los precios de Disco, Devoto, Géant y Tienda Inglesa dos veces por semana.
+# Actualiza solo los precios de Disco, Devoto y Géant dos veces por semana.
+# Tienda Inglesa NO: su protección (Cloudflare) bloquea a los servidores de GitHub (error 403),
+# así que se actualiza a mano desde una compu en Uruguay (node actualizar-todo.js tiendainglesa).
 # (Ta-Ta y El Dorado ya se actualizan cada noche con funciones de Supabase.)
 #
 # Cada súper corre en su propia máquina de GitHub: abre un navegador, recorre la página del súper,
@@ -14,7 +16,7 @@ on:
     inputs:
       supers:
         description: 'Súper a actualizar (separados por coma)'
-        default: 'disco,devoto,geant,tiendainglesa'
+        default: 'disco,devoto,geant'
 
 # Si una corrida todavía no terminó, la siguiente espera
 concurrency: actualizar-precios
@@ -26,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false # si falla un súper, los demás siguen
       matrix:
-        store: [disco, devoto, geant, tiendainglesa]
+        store: [disco, devoto, geant]
     steps:
       - name: ¿Hay que actualizar este súper?
         id: elegido
@@ -64,8 +66,6 @@ jobs:
         if: steps.elegido.outputs.si
         working-directory: scrapers/${{ matrix.store }}
         # (el SQL ya no hace falta: cargar-supabase.js lee directo el JSON que deja el scraper)
-        env:
-          EAN_MAX_MINUTES: 180 # Tienda Inglesa: después de 3 h de buscar códigos, carga lo que tiene
         run: node scrape.js
 
       # Se guardan los códigos encontrados aunque algo haya fallado después
