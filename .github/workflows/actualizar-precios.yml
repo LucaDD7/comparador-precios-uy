@@ -44,7 +44,7 @@ jobs:
           node-version: 22
 
       # Los códigos de barras ya encontrados se guardan entre corridas, así no se vuelven a buscar
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         if: steps.elegido.outputs.si
         with:
           path: |
@@ -64,7 +64,18 @@ jobs:
         if: steps.elegido.outputs.si
         working-directory: scrapers/${{ matrix.store }}
         # (el SQL ya no hace falta: cargar-supabase.js lee directo el JSON que deja el scraper)
+        env:
+          EAN_MAX_MINUTES: 180 # Tienda Inglesa: después de 3 h de buscar códigos, carga lo que tiene
         run: node scrape.js
+
+      # Se guardan los códigos encontrados aunque algo haya fallado después
+      - uses: actions/cache/save@v4
+        if: always() && steps.elegido.outputs.si
+        with:
+          path: |
+            scrapers/shared/grupo-disco-eans.json
+            scrapers/tiendainglesa/output/ti-eans.json
+          key: eans-${{ matrix.store }}-${{ github.run_id }}
 
       - name: Cargar en Supabase
         if: steps.elegido.outputs.si

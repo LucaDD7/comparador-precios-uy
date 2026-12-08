@@ -160,8 +160,16 @@ async function main() {
   });
   await page.waitForTimeout(3000);
 
+  // Tope de tiempo para buscar códigos (EAN_MAX_MINUTES, lo pone GitHub Actions): si no alcanza,
+  // carga lo que ya encontró y la próxima corrida sigue desde ahí (los códigos quedan guardados).
+  const budgetMs = Number(process.env.EAN_MAX_MINUTES || 0) * 60000;
+  const eanStart = Date.now();
   let done = 0;
   for (const p of pending) {
+    if (budgetMs && Date.now() - eanStart > budgetMs) {
+      console.log(`  Se acabó el tiempo para buscar códigos: faltan ${pending.length - done}, siguen la próxima vez`);
+      break;
+    }
     const r = await fetchEanInPage(page, p.href);
     eans[p.external_id] = {
       ean: r.gtin && /^\d{8,14}$/.test(r.gtin) ? r.gtin : null,
