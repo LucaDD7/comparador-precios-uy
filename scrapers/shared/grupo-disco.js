@@ -4,12 +4,13 @@
 //
 // Uso (desde la carpeta de cada súper):  node scrape.js            -> scrape nuevo
 //                                        node scrape.js --cached   -> reusa el raw guardado
-// Variables opcionales: MAX_PER_CATEGORY (default 3000)
+// Variables opcionales: MAX_PER_CATEGORY (default 8000)
 
 const fs = require('fs');
 const path = require('path');
 
-const MAX_PER_CATEGORY = Number(process.env.MAX_PER_CATEGORY) || 3000;
+// Almacén tiene ~6.200 productos y Perfumería ~4.600: con 3.000 quedaban miles afuera
+const MAX_PER_CATEGORY = Number(process.env.MAX_PER_CATEGORY) || 8000;
 // La página carga 12 productos por vez y a veces tarda más de 2 s: con poca paciencia el scraper
 // creía que había terminado y se quedaba con ~1.300 productos por súper.
 const SCROLL_STALL_LIMIT = 12;
@@ -23,7 +24,7 @@ const CATEGORIES = [
   { slug: 'perfumeria-y-limpieza', id: 12 },
   { slug: 'frescos', id: 14 },
   { slug: 'mascotas', id: 15 },
-  { slug: 'bebes', id: 63 },
+  { slug: 'bebes', id: 63 }, // en Disco y Devoto está vacía: sus productos de bebé están en perfumería
 ];
 
 const SHARED_DIR = __dirname;
