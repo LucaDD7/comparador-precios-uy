@@ -72,10 +72,11 @@ jobs:
         if: steps.elegido.outputs.si
         working-directory: scrapers
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: https://sgtgavsbepezrklbbgrd.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           npm ci
-          node cargar-sql.js ${{ matrix.store }}
+          node cargar-supabase.js ${{ matrix.store }}
 
   unificar:
     needs: scrapear
@@ -90,11 +91,12 @@ jobs:
       - name: Unir productos repetidos
         working-directory: scrapers
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: https://sgtgavsbepezrklbbgrd.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           # La clave pública (anon) de la app: es la misma que va dentro de la app, no es secreta
           EXPO_PUBLIC_SUPABASE_URL: https://sgtgavsbepezrklbbgrd.supabase.co
           EXPO_PUBLIC_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNndGdhdnNiZXBlenJrbGJiZ3JkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMyMDkyOTcsImV4cCI6MjA5ODc4NTI5N30.JTL7Dm66MIMljBbfj0BeGipIafmP_IaD06QhPm5gmN4
         run: |
           npm ci
           node unificar-productos.js
-          node cargar-sql.js --archivo sql-cargar/unificar-productos.sql
+          node cargar-supabase.js --unificar sql-cargar/unificar-productos.sql
