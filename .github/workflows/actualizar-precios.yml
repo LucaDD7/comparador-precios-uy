@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.elegido.outputs.si
         with:
-          node-version: 20
+          node-version: 22
 
       # Los códigos de barras ya encontrados se guardan entre corridas, así no se vuelven a buscar
       - uses: actions/cache@v4
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Unir productos repetidos
         working-directory: scrapers
         env:
