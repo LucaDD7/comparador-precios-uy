@@ -4,7 +4,7 @@ const path = require('path');
 
 const BASE_URL = 'https://www.tiendainglesa.com.uy';
 // Uso: node scrape.js (scrape nuevo) | node scrape.js --cached (reusa el raw guardado)
-const MAX_PER_CATEGORY = Number(process.env.MAX_PER_CATEGORY) || 3000;
+const MAX_PER_CATEGORY = Number(process.env.MAX_PER_CATEGORY) || 8000;
 const PAGE_WAIT_MS = 4500;
 const EAN_DELAY_MS = 1800;
 
