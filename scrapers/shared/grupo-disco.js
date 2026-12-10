@@ -97,8 +97,17 @@ async function scrapeCategory(browser, baseUrl, category) {
         ?? node.querySelector('h3')?.textContent?.trim()
         ?? null;
       const brand = node.querySelector('.prod-cats a')?.textContent?.trim() ?? null;
-      const priceVal = node.querySelector('.product-prices .val')?.textContent?.trim() ?? null;
-      const oldPriceVal = node.querySelector('.product-prices .old .val, .product-prices .before .val')?.textContent?.trim() ?? null;
+      // Productos que se pesan (fiambres, quesos, frutas): la tarjeta muestra "$620 / kg" y abajo el
+      // precio de la porción del nombre ("x 50 g" -> $31). Tomamos el de la porción, que es el que
+      // corresponde a los gramos del nombre.
+      const weighable = node.querySelector('.product-price-weighable');
+      const portionPrice = weighable
+        ? [...node.querySelectorAll('.product-prices')].filter((el) => !weighable.contains(el)).pop()
+        : null;
+      const priceVal = (portionPrice ?? node).querySelector('.product-prices .val, .val')?.textContent?.trim() ?? null;
+      const oldPriceVal = weighable
+        ? null
+        : node.querySelector('.product-prices .old .val, .product-prices .before .val')?.textContent?.trim() ?? null;
       const stockText = node.textContent ?? '';
       const outOfStock = /agotado|sin stock/i.test(stockText);
 
