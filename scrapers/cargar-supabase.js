@@ -58,10 +58,20 @@ async function loadStore(db, name) {
     if (data.length < 1000) break;
   }
 
+  // A veces el súper le pone el MISMO código de barras a productos distintos (otro sabor, un pack,
+  // o códigos inventados como 7794450000000). El primero se queda con el código; los demás, si son
+  // nuevos, pasan a ser productos propios ("<código>-<cadena>-<id>") para no mezclar sus precios.
+  const firstIdByEan = new Map();
+  for (const r of rawRows) if (r.ean && !firstIdByEan.has(r.ean)) firstIdByEan.set(r.ean, String(r.external_id));
+
   // Códigos internos: los que ya tienen precio cargado siguen como están; los nuevos llevan la cadena
-  const rows = rawRows.map((r) =>
-    isInternalCode(r.ean) && !existing.has(String(r.external_id)) ? { ...r, ean: `${r.ean}-${CHAIN[name]}` } : r,
-  );
+  const rows = rawRows.map((r) => {
+    const ext = String(r.external_id);
+    if (existing.has(ext)) return r;
+    if (firstIdByEan.get(r.ean) !== ext) return { ...r, ean: `${r.ean}-${CHAIN[name]}-${ext}` };
+    if (isInternalCode(r.ean)) return { ...r, ean: `${r.ean}-${CHAIN[name]}` };
+    return r;
+  });
 
   // 1. Productos (por código de barras). Los de código interno que ya tienen precio no se tocan.
   const products = uniqueBy(rows, 'ean').filter((r) => !(isInternalCode(r.ean) && existing.has(String(r.external_id))));
