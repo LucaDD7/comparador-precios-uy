@@ -24,6 +24,13 @@ const STORES = {
   tiendainglesa: { file: 'tiendainglesa/output/ti-products.json', supermarketId: 'a65e020f-c634-46b2-937d-0ccab5ddbded' },
 };
 
+// Los códigos que empiezan con 2 (13 dígitos) son internos de cada cadena (productos por peso, etc.):
+// dos súper distintos pueden usar el mismo número para cosas distintas. A los productos NUEVOS con
+// esos códigos se les agrega la cadena ("2620000000008-grupodisco") para que no se crucen.
+// Disco, Devoto y Géant son la misma empresa y comparten códigos.
+const CHAIN = { disco: 'grupodisco', devoto: 'grupodisco', geant: 'grupodisco', tiendainglesa: 'ti' };
+const isInternalCode = (ean) => /^2\d{12}$/.test(ean);
+
 const chunk = (arr, size) => Array.from({ length: Math.ceil(arr.length / size) }, (_, i) => arr.slice(i * size, i * size + size));
 
 function uniqueBy(rows, key) {
@@ -34,11 +41,30 @@ function uniqueBy(rows, key) {
 async function loadStore(db, name) {
   const store = STORES[name];
   if (!store) throw new Error(`Súper desconocido: ${name}`);
-  const rows = JSON.parse(fs.readFileSync(path.join(__dirname, store.file), 'utf-8'));
+  const rawRows = JSON.parse(fs.readFileSync(path.join(__dirname, store.file), 'utf-8'));
   const now = new Date().toISOString();
 
-  // 1. Productos (por código de barras)
-  const products = uniqueBy(rows, 'ean');
+  // Precios que ya estaban: se respeta su producto (así no se deshacen las uniones)
+  const existing = new Map();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db
+      .from('product_listings')
+      .select('external_id, product_id')
+      .eq('supermarket_id', store.supermarketId)
+      .order('id')
+      .range(from, from + 999);
+    if (error) throw new Error(`${name} leer precios: ${error.message}`);
+    for (const l of data) existing.set(l.external_id, l.product_id);
+    if (data.length < 1000) break;
+  }
+
+  // Códigos internos: los que ya tienen precio cargado siguen como están; los nuevos llevan la cadena
+  const rows = rawRows.map((r) =>
+    isInternalCode(r.ean) && !existing.has(String(r.external_id)) ? { ...r, ean: `${r.ean}-${CHAIN[name]}` } : r,
+  );
+
+  // 1. Productos (por código de barras). Los de código interno que ya tienen precio no se tocan.
+  const products = uniqueBy(rows, 'ean').filter((r) => !(isInternalCode(r.ean) && existing.has(String(r.external_id))));
   for (const part of chunk(products, 500)) {
     const { error } = await db.from('products').upsert(
       part.map((r) => ({ ean: r.ean, name: r.name, brand: r.brand ?? null, category_path: r.category_path ?? null, updated_at: now })),
@@ -54,20 +80,7 @@ async function loadStore(db, name) {
     for (const p of data) idByEan.set(p.ean, p.id);
   }
 
-  // 2. Precios que ya estaban: se respeta su producto
-  const existing = new Map();
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await db
-      .from('product_listings')
-      .select('external_id, product_id')
-      .eq('supermarket_id', store.supermarketId)
-      .order('id')
-      .range(from, from + 999);
-    if (error) throw new Error(`${name} leer precios: ${error.message}`);
-    for (const l of data) existing.set(l.external_id, l.product_id);
-    if (data.length < 1000) break;
-  }
-
+  // 2. Precios
   const listings = uniqueBy(rows, 'external_id')
     .map((r) => ({
       supermarket_id: store.supermarketId,
