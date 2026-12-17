@@ -59,18 +59,31 @@ async function scrapeCategory(browser, baseUrl, category) {
   const url = `${baseUrl}/products/category/${category.slug}/${category.id}`;
   console.log(`[${category.slug}] loading ${url}`);
 
-  await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
+  try {
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
+  } catch (err) {
+    await page.close().catch(() => {});
+    throw err;
+  }
   await page.waitForSelector('.product-item', { timeout: 30000 }).catch(() => {});
 
   let stalls = 0;
   let lastCount = 0;
+  // complete = llegó al final de la lista (o al tope). Si se trabó a la mitad, queda en false
+  let complete = false;
 
   while (true) {
     const count = await page.locator('.product-item').count();
-    if (count >= MAX_PER_CATEGORY) break;
+    if (count >= MAX_PER_CATEGORY) {
+      complete = true;
+      break;
+    }
 
     const noMore = await page.locator('#lista-productos.no-more-content').count();
-    if (noMore > 0) break;
+    if (noMore > 0) {
+      complete = true;
+      break;
+    }
 
     if (count === lastCount) {
       stalls += 1;
@@ -128,8 +141,8 @@ async function scrapeCategory(browser, baseUrl, category) {
     .filter((i) => i.external_id && i.name && i.price)
     .map((i) => ({ ...i, category_path: category.slug, list_price: i.list_price ?? i.price }));
 
-  console.log(`[${category.slug}] collected ${valid.length} products`);
-  return valid;
+  console.log(`[${category.slug}] collected ${valid.length} products${complete ? '' : ' (incompleto)'}`);
+  return { items: valid, complete };
 }
 
 async function fetchEan(baseUrl, externalId, attempt = 1) {
@@ -179,12 +192,21 @@ async function scrapeStore({ chromium, store, baseUrl, storeDir }) {
     const browser = await chromium.launch();
     const allProducts = [];
 
+    // Hasta 3 intentos por categoría: a veces la página tarda o el scroll se traba a la mitad
+    // (pasó el 15/12: Almacén cargó 3.008 de 6.200 y Mascotas falló). Nos quedamos con el mejor intento.
     for (const category of CATEGORIES) {
-      try {
-        allProducts.push(...(await scrapeCategory(browser, baseUrl, category)));
-      } catch (err) {
-        console.log(`[${category.slug}] FAILED: ${err.message}`);
+      let best = [];
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const { items, complete } = await scrapeCategory(browser, baseUrl, category);
+          if (items.length > best.length) best = items;
+          if (complete) break;
+          console.log(`[${category.slug}] se cortó en ${items.length} productos (intento ${attempt}), reintentando...`);
+        } catch (err) {
+          console.log(`[${category.slug}] FAILED (intento ${attempt}): ${err.message}`);
+        }
       }
+      allProducts.push(...best);
     }
 
     await browser.close();
