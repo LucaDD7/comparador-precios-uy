@@ -13,8 +13,13 @@ const path = require('path');
 const MAX_PER_CATEGORY = Number(process.env.MAX_PER_CATEGORY) || 8000;
 // La página carga 12 productos por vez y a veces tarda más de 2 s: con poca paciencia el scraper
 // creía que había terminado y se quedaba con ~1.300 productos por súper.
-const SCROLL_STALL_LIMIT = 12;
+// Además el sitio tiene ratos lentos (el 24/12 fueron unos 20 minutos, en Disco y Devoto a la vez):
+// esperamos hasta 2 minutos sin productos nuevos antes de dar la lista por trabada.
+const SCROLL_STALL_LIMIT = 60;
 const SCROLL_WAIT_MS = 2000;
+// Las categorías que quedan a medias se reintentan al final, con una pausa antes de cada ronda.
+// Reintentar enseguida no sirve: el sitio sigue lento.
+const RETRY_PAUSES_MS = [5 * 60 * 1000, 10 * 60 * 1000];
 const EAN_CONCURRENCY = 2;
 const EAN_DELAY_MS = 300;
 
@@ -24,7 +29,8 @@ const CATEGORIES = [
   { slug: 'perfumeria-y-limpieza', id: 12 },
   { slug: 'frescos', id: 14 },
   { slug: 'mascotas', id: 15 },
-  { slug: 'bebes', id: 63 }, // en Disco y Devoto está vacía: sus productos de bebé están en perfumería
+  // en Disco y Devoto está vacía: sus productos de bebé están en perfumería
+  { slug: 'bebes', id: 63, mayBeEmpty: true },
 ];
 
 const SHARED_DIR = __dirname;
@@ -54,7 +60,7 @@ function saveEanCache(cache) {
   fs.writeFileSync(EAN_CACHE_FILE, JSON.stringify(cache));
 }
 
-async function scrapeCategory(browser, baseUrl, category) {
+async function scrapeCategory(browser, baseUrl, category, { stallLimit = SCROLL_STALL_LIMIT, waitMs = SCROLL_WAIT_MS } = {}) {
   const page = await browser.newPage({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' });
   const url = `${baseUrl}/products/category/${category.slug}/${category.id}`;
   console.log(`[${category.slug}] loading ${url}`);
@@ -65,7 +71,12 @@ async function scrapeCategory(browser, baseUrl, category) {
     await page.close().catch(() => {});
     throw err;
   }
-  await page.waitForSelector('.product-item', { timeout: 30000 }).catch(() => {});
+  const hasProducts = await page.waitForSelector('.product-item', { timeout: 30000 }).then(() => true, () => false);
+  if (!hasProducts && category.mayBeEmpty) {
+    await page.close();
+    console.log(`[${category.slug}] sin productos en este súper`);
+    return { items: [], complete: true };
+  }
 
   let stalls = 0;
   let lastCount = 0;
@@ -87,7 +98,11 @@ async function scrapeCategory(browser, baseUrl, category) {
 
     if (count === lastCount) {
       stalls += 1;
-      if (stalls >= SCROLL_STALL_LIMIT) break;
+      if (stalls >= stallLimit) break;
+      // La página pide más productos solo cuando el scroll se MUEVE. Si ya está abajo de todo y ese
+      // pedido se perdió, apretar "End" no hace nada: hay que subir un poco para volver a bajar.
+      await page.evaluate(() => window.scrollBy(0, -1500));
+      await page.waitForTimeout(100);
     } else {
       stalls = 0;
       if (Math.floor(count / 250) > Math.floor(lastCount / 250)) {
@@ -98,7 +113,7 @@ async function scrapeCategory(browser, baseUrl, category) {
 
     await page.keyboard.press('End').catch(() => {});
     await page.mouse.wheel(0, 4000);
-    await page.waitForTimeout(SCROLL_WAIT_MS);
+    await page.waitForTimeout(waitMs);
   }
 
   const items = await page.locator('.product-item').evaluateAll((nodes) =>
@@ -143,6 +158,38 @@ async function scrapeCategory(browser, baseUrl, category) {
 
   console.log(`[${category.slug}] collected ${valid.length} products${complete ? '' : ' (incompleto)'}`);
   return { items: valid, complete };
+}
+
+// Recorre todas las categorías y después reintenta las que quedaron a medias.
+// Junta lo que trajo cada intento, así un intento malo nunca hace perder productos.
+async function scrapeAllCategories(categories, scrapeOne, { pausesMs = RETRY_PAUSES_MS, wait = sleep } = {}) {
+  const found = new Map(categories.map((c) => [c.slug, new Map()]));
+  let pending = categories;
+
+  for (let round = 0; round <= pausesMs.length && pending.length; round++) {
+    if (round > 0) {
+      console.log(`Quedaron a medias: ${pending.map((c) => c.slug).join(', ')}. Reintento en ${pausesMs[round - 1] / 60000} min...`);
+      await wait(pausesMs[round - 1]);
+    }
+    const incomplete = [];
+    for (const category of pending) {
+      try {
+        const { items, complete } = await scrapeOne(category);
+        for (const item of items) found.get(category.slug).set(item.external_id, item);
+        if (!complete) incomplete.push(category);
+      } catch (err) {
+        console.log(`[${category.slug}] FAILED (intento ${round + 1}): ${err.message}`);
+        incomplete.push(category);
+      }
+    }
+    pending = incomplete;
+  }
+
+  for (const c of pending) {
+    // "::warning::" hace que GitHub Actions lo muestre como aviso en el resumen de la corrida
+    console.log(`::warning::${c.slug} quedó incompleta: ${found.get(c.slug).size} productos`);
+  }
+  return [...found.values()].flatMap((byId) => [...byId.values()]);
 }
 
 async function fetchEan(baseUrl, externalId, attempt = 1) {
@@ -190,24 +237,7 @@ async function scrapeStore({ chromium, store, baseUrl, storeDir }) {
   } else {
     console.log(`Scraping ${store} (max ${MAX_PER_CATEGORY} per category)`);
     const browser = await chromium.launch();
-    const allProducts = [];
-
-    // Hasta 3 intentos por categoría: a veces la página tarda o el scroll se traba a la mitad
-    // (pasó el 15/12: Almacén cargó 3.008 de 6.200 y Mascotas falló). Nos quedamos con el mejor intento.
-    for (const category of CATEGORIES) {
-      let best = [];
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          const { items, complete } = await scrapeCategory(browser, baseUrl, category);
-          if (items.length > best.length) best = items;
-          if (complete) break;
-          console.log(`[${category.slug}] se cortó en ${items.length} productos (intento ${attempt}), reintentando...`);
-        } catch (err) {
-          console.log(`[${category.slug}] FAILED (intento ${attempt}): ${err.message}`);
-        }
-      }
-      allProducts.push(...best);
-    }
+    const allProducts = await scrapeAllCategories(CATEGORIES, (category) => scrapeCategory(browser, baseUrl, category));
 
     await browser.close();
 
@@ -258,4 +288,4 @@ async function scrapeStore({ chromium, store, baseUrl, storeDir }) {
   console.log(`${rows.length}/${unique.length} products with EAN -> ${outFile}`);
 }
 
-module.exports = { scrapeStore };
+module.exports = { scrapeStore, scrapeCategory, scrapeAllCategories };
